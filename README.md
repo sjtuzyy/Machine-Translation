@@ -14,8 +14,10 @@ python app.py
 
 打开 [http://127.0.0.1:5489](http://127.0.0.1:5489)。网页启动时从 `runs/` 下已完成的训练中，按目录时间戳选择最新一份权重。首次使用默认目录的训练完成之前，使用项目附带的 [runs/mixed-zh-en/best.pt](runs/mixed-zh-en/best.pt)。文本和文档共用启动时加载的模型。新模型训练完成后，重启网页服务即可加载。可用 `--device cpu` 指定 CPU。
 
+- **多模型切换**：网页工作台支持在**自训 Transformer（混合语料）**与**预训练 OPUS-MT（推荐学术论文与长难句）**之间直接切换；OPUS-MT 按方向按需懒加载，不影响启动速度。
+- **专业术语表与学术片段保护**：内置常见学术/AI 领域中英术语参考，支持自定义术语表（`英文 = 中文` 覆盖），并在翻译时自动保护公式（`$...$`）、引用（`[1]`、`(Vaswani et al., 2017)`）、图表编号（`Fig. 1`、`Eq. (3)`）和链接。
 - **文本翻译**支持中英双向切换，最多输入 20,000 个字符。英译中会在译文旁提示疑似错拼或训练集中未收录的英文词。对于有多个纠正候选的词，可在网页中选择后重新翻译。
-- **文档翻译**支持 PDF、DOCX 和 DOC，单份最多 20 MiB、50 万字符，PDF 最多 200 页。PDF 可对扫描文字执行本地 OCR，译文重新排版为可搜索的 PDF。DOCX 沿用原文档结构，翻译段落、表格和页眉页脚等文字。旧版 DOC 导出为 DOCX。
+- **文档翻译**支持 PDF、DOCX 和 DOC，单份最多 20 MiB、50 万字符，PDF 最多 200 页。PDF 新增**学术论文模式**（自动修复跨行连字符断词与连字、合并跨栏与跨页断句、过滤页眉页脚与页码、基于字体元信息保留首页作者/机构块、独立公式与代码块、检测表格防止数据被拆散误翻、保留 References 参考文献、跳过原生 PDF 插图误 OCR）以及**左右对照 PDF（左原页保留全部图表公式 + 右译文）**与**逐段双语对照 PDF**导出。DOCX 沿用原文档结构，翻译段落、表格和页眉页脚等文字。旧版 DOC 导出为 DOCX。
 
 也可以在终端翻译单句，或翻译每行一句的 UTF-8 文本文件。
 
@@ -48,6 +50,8 @@ python prepare_data.py --iwslt-archive "path/to/en-zh.zip" --opensubtitles-archi
 
 ```shell
 python train.py --epochs 10 --batch-size 128
+# 领域微调示例：在已有权重基础上混入学术/专业平行语料（.jsonl 或 .tsv）并开启标签平滑
+python train.py --init-from runs/mixed-zh-en/best.pt --extra-data data/academic_pairs.tsv --extra-repeat 3 --label-smoothing 0.1 --lr 0.0003 --epochs 5
 ```
 
 每次训练按本机开始训练的时间新建目录，默认格式为 **`runs/mixed-zh-en-YYYYMMDD-HHMMSS/`**。例如，11 月 29 日上午 9 点 05 分 03 秒启动的一次训练可保存到 `runs/mixed-zh-en-20261129-090503/`。同一秒内再次启动会在目录名末尾追加 `-2`、`-3` 等序号。每次训练单独保存双向平均验证损失最低的权重 `best.pt`、分词器 `tokenizer.model` 和每轮损失记录 `history.json`。

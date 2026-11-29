@@ -40,6 +40,14 @@ def parse_args():
     parser.add_argument("--layers", type=int, default=2, help="Number of layers on each side")
     parser.add_argument("--dim-feedforward", type=int, default=512)
     parser.add_argument("--dropout", type=float, default=0.1)
+    parser.add_argument("--label-smoothing", type=float, default=0.0,
+                        help="Cross-entropy label smoothing during training (e.g. 0.1)")
+    parser.add_argument("--init-from", type=Path,
+                        help="Initialize weights and tokenizer from an existing best.pt for domain fine-tuning")
+    parser.add_argument("--extra-data", type=Path,
+                        help="Optional extra parallel corpus (.jsonl with src/tgt or .tsv en\\tzh) to mix into training")
+    parser.add_argument("--extra-repeat", type=int, default=1,
+                        help="Repeat factor for --extra-data pairs during domain adaptation")
     parser.add_argument("--lr", type=float, default=0.0012, help="Peak AdamW learning rate")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--threads", type=int, default=4, help="PyTorch CPU worker threads")
@@ -48,13 +56,13 @@ def parse_args():
     if args.log_every < 1:
         parser.error("--log-every must be at least 1.")
     sizes = (args.epochs, args.batch_size, args.vocab_size, args.d_model, args.nhead,
-             args.layers, args.dim_feedforward, args.threads)
+             args.layers, args.dim_feedforward, args.threads, args.extra_repeat)
     if min(sizes) < 1 or args.max_len < 4 or args.d_model % args.nhead:
         parser.error("Use positive sizes, max-len >= 4 and a d-model divisible by nhead.")
     if args.vocab_size <= 262:
         parser.error("Vocabulary must fit 256 byte pieces, 6 special symbols and the corpus alphabet.")
-    if not 0 <= args.dropout < 1 or not math.isfinite(args.lr) or args.lr <= 0:
-        parser.error("dropout must be in [0, 1) and lr must be finite and positive.")
+    if not 0 <= args.dropout < 1 or not 0 <= args.label_smoothing < 0.5 or not math.isfinite(args.lr) or args.lr <= 0:
+        parser.error("dropout must be in [0, 1), label-smoothing in [0, 0.5), and lr must be finite and positive.")
     if any(limit is not None and limit < 1 for limit in (args.train_limit, args.valid_limit)):
         parser.error("Subset sizes must be positive.")
     return args
@@ -62,6 +70,30 @@ def parse_args():
 
 def read_pairs(path, limit, seed, split_info=None):
     return list(iter_parallel_pairs(path, limit, seed, split_info))
+
+
+def read_extra_pairs(path: Path) -> list[tuple[str, str]]:
+    """Read custom domain parallel pairs from .jsonl ({src, tgt}) or .tsv (en\\tzh)."""
+    pairs: list[tuple[str, str]] = []
+    suffix = path.suffix.lower()
+    with path.open(encoding="utf-8-sig") as handle:
+        for line in handle:
+            stripped = line.strip()
+            if not stripped:
+                continue
+            if suffix == ".jsonl":
+                row = json.loads(stripped)
+                en, zh = str(row.get("src", "")).strip(), str(row.get("tgt", "")).strip()
+            else:
+                parts = stripped.split("\t")
+                if len(parts) < 2:
+                    continue
+                en, zh = parts[0].strip(), parts[1].strip()
+            if en and zh:
+                pairs.append((en, zh))
+    if not pairs:
+        raise ValueError(f"No valid parallel pairs found in {path}.")
+    return pairs
 
 
 def encode_pairs(pairs, tokenizer, max_len, *, description=None):
@@ -105,11 +137,12 @@ def lr_factor(step, total_steps):
 
 
 def run_epoch(model, data, device, use_bf16, optimizer=None, scheduler=None, *,
-              description=None, total_batches=None, log_every=50):
+              description=None, total_batches=None, log_every=50, label_smoothing=0.0):
     training = optimizer is not None
     model.train(training)
     total_loss = torch.zeros((), device=device)
     tokens = 0
+    smoothing = label_smoothing if training else 0.0
     with torch.set_grad_enabled(training), tqdm(
         data, total=total_batches, desc=description, unit="batch", disable=description is None,
         file=sys.stdout, dynamic_ncols=True, ascii=True, mininterval=0.5, miniters=1,
@@ -121,7 +154,7 @@ def run_epoch(model, data, device, use_bf16, optimizer=None, scheduler=None, *,
             with torch.autocast("cuda", dtype=torch.bfloat16) if use_bf16 else nullcontext():
                 logits = model(src, tgt[:, :-1])
                 loss = F.cross_entropy(logits.flatten(0, 1), tgt[:, 1:].reshape(-1),
-                                       ignore_index=PAD, reduction="sum")
+                                       ignore_index=PAD, reduction="sum", label_smoothing=smoothing)
             if training:
                 (loss / count).backward()
                 torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
@@ -159,6 +192,10 @@ def train(args):
     print(f"Training output directory: {output}", flush=True)
     splits = manifest.get("splits", {})
     train_pairs = read_pairs(root / "train.jsonl", args.train_limit, args.seed, splits.get("train"))
+    if args.extra_data is not None:
+        extra_pairs = read_extra_pairs(args.extra_data)
+        print(f"Mixing {len(extra_pairs):,} extra domain pairs x{args.extra_repeat} from {args.extra_data}", flush=True)
+        train_pairs.extend(extra_pairs * args.extra_repeat)
     english_words_zlib = pack_training_words(train_pairs)
     valid_pairs = read_pairs(root / "valid.jsonl", args.valid_limit, args.seed, splits.get("valid"))
     corpus = {key: manifest[key] for key in ("dataset", "config", "revision", "source_language",
@@ -173,17 +210,30 @@ def train(args):
     with tempfile.TemporaryDirectory(dir=output) as staging:
         stage = Path(staging)
         tok_path = stage / "tokenizer.model"
-        print(f"Fitting SentencePiece on {len(train_pairs):,} training pairs ...", flush=True)
-        tokenizer = Tokenizer.train((s for pair in train_pairs for s in pair), tok_path, args.vocab_size)
-        tokenizer_bytes = tok_path.read_bytes()
-        directional_train = encode_pairs(train_pairs, tokenizer, args.max_len, description="Encode train")
+        init_state = None
+        if args.init_from is not None:
+            print(f"Initializing weights and tokenizer from {args.init_from} ...", flush=True)
+            init_state = torch.load(args.init_from, map_location="cpu", weights_only=True)
+            tokenizer_bytes = init_state["tokenizer_bytes"]
+            tok_path.write_bytes(tokenizer_bytes)
+            tokenizer = Tokenizer(tokenizer_bytes)
+            config = dict(init_state["model_config"])
+            max_len = config["max_len"]
+        else:
+            print(f"Fitting SentencePiece on {len(train_pairs):,} training pairs ...", flush=True)
+            tokenizer = Tokenizer.train((s for pair in train_pairs for s in pair), tok_path, args.vocab_size)
+            tokenizer_bytes = tok_path.read_bytes()
+            max_len = args.max_len
+            config = dict(vocab_size=tokenizer.vocab_size, d_model=args.d_model, nhead=args.nhead,
+                          num_layers=args.layers, dim_feedforward=args.dim_feedforward,
+                          dropout=args.dropout, max_len=max_len,
+                          blocked_token_ids=list(tokenizer.target_ids.values()))
+        directional_train = encode_pairs(train_pairs, tokenizer, max_len, description="Encode train")
         train_set = directional_train["en-zh"] + directional_train["zh-en"]
-        valid_set = encode_pairs(valid_pairs, tokenizer, args.max_len, description="Encode valid")
-        config = dict(vocab_size=tokenizer.vocab_size, d_model=args.d_model, nhead=args.nhead,
-                      num_layers=args.layers, dim_feedforward=args.dim_feedforward,
-                      dropout=args.dropout, max_len=args.max_len,
-                      blocked_token_ids=list(tokenizer.target_ids.values()))
+        valid_set = encode_pairs(valid_pairs, tokenizer, max_len, description="Encode valid")
         model = TransformerMT(**config).to(device)
+        if init_state is not None:
+            model.load_state_dict(init_state["model"])
         optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr, betas=(0.9, 0.98))
         train_batches = math.ceil(len(train_set) / args.batch_size)
         total_steps = args.epochs * train_batches
@@ -199,7 +249,7 @@ def train(args):
             training = batches(train_set, args.batch_size, random.Random(args.seed + epoch))
             train_loss = run_epoch(model, training, device, use_bf16, optimizer, scheduler,
                                    description=f"{label} train", total_batches=train_batches,
-                                   log_every=args.log_every)
+                                   log_every=args.log_every, label_smoothing=args.label_smoothing)
             # Equal weight for each direction, even if the two target languages
             # have different average BPE lengths.
             valid_by_direction = {

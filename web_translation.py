@@ -6,6 +6,7 @@ from collections.abc import Callable, Iterator
 import regex
 
 from spell_correction import correct_english_spelling
+from terminology import find_glossary_matches, protect_academic_spans, restore_academic_spans
 from tokenizer import DIRECTIONS
 from translate import Translator
 
@@ -13,7 +14,12 @@ from translate import Translator
 _BATCH_SIZE = 8
 _LINE_BREAK = re.compile(r"(\r\n|[\r\n\u0085\u2028\u2029])")
 _SENTENCE_END = re.compile(r"""([。！？!?…]+|\.+)["'”’」』）)\]]*\s*""")
-_ABBREVIATION = re.compile(r"\b(?:Mr|Mrs|Ms|Dr|Prof|Sr|Jr|St|e\.g|i\.e|[A-Z])$", re.I)
+_ABBREVIATION = re.compile(
+    r"\b(?:Mr|Mrs|Ms|Dr|Prof|Sr|Jr|St|e\.g|i\.e|etc|vs|cf|resp|approx|"
+    r"et\s+al|Fig|Figs|Eq|Eqs|Tab|Tabs|Sec|Secs|Ref|Refs|No|Vol|pp|Ch|"
+    r"Alg|Def|Thm|Prop|Cor|Lem|App|Inc|Ltd|[A-Z])$",
+    re.I,
+)
 _CLAUSE_END = re.compile(r"[,;:，；：、—]+\s*")
 _WORD_END = re.compile(r"\s+")
 _HAN = regex.compile(r"\p{Script=Han}")
@@ -105,15 +111,33 @@ def _keep_document_line(line: str, direction: str) -> bool:
 
 def translate_blocks(translator: Translator, blocks: list[str], direction: str,
                      *, preserve_target: bool = False, spelling_changes: dict[str, str] | None = None,
-                     spelling_suggestions: list[dict] | None = None, word_warnings: dict | None = None) -> list[str]:
+                     spelling_suggestions: list[dict] | None = None, word_warnings: dict | None = None,
+                     protect_academic: bool = False, glossary: dict[str, str] | None = None,
+                     custom_glossary: dict[str, str] | None = None,
+                     matched_terms: list[dict[str, str]] | None = None) -> list[str]:
     """Translate blocks. Collecting source word warnings is independent of applying corrections."""
     if direction not in DIRECTIONS:
         raise ValueError(f"Unknown translation direction: {direction!r}")
-    budget = translator.model.max_len - 3  # BOS + target-language tag + EOS
-    vocabulary = translator.english_training_vocabulary() if direction == "en-zh" and word_warnings is not None else None
+    if hasattr(translator, "count_source_tokens") and hasattr(translator, "max_source_tokens"):
+        budget = translator.max_source_tokens
+        def fits(text: str) -> bool:
+            return translator.count_source_tokens(text, direction) <= budget
+    else:
+        budget = translator.model.max_len - 3  # BOS + target-language tag + EOS
+        def fits(text: str) -> bool:
+            return len(translator.tokenizer.processor.encode(text)) <= budget
 
-    def fits(text: str) -> bool:
-        return len(translator.tokenizer.processor.encode(text)) <= budget
+    vocab_fn = getattr(translator, "english_training_vocabulary", None)
+    vocabulary = vocab_fn() if (direction == "en-zh" and word_warnings is not None and vocab_fn is not None) else None
+
+    if matched_terms is not None and glossary:
+        seen_matched: set[str] = {item["source"].lower() for item in matched_terms}
+        for block in blocks:
+            for item in find_glossary_matches(block, direction, glossary):
+                key = item["source"].lower() if direction == "en-zh" else item["source"]
+                if key not in seen_matched:
+                    seen_matched.add(key)
+                    matched_terms.append(item)
 
     def correct_spelling(text: str) -> str:
         if direction != "en-zh" or (spelling_changes is None and word_warnings is None):
@@ -130,10 +154,10 @@ def translate_blocks(translator: Translator, blocks: list[str], direction: str,
     # Line lists gather generated chunks; intervening strings hold literal breaks
     # and blank lines. Only one small inference batch holds pending source chunks.
     rendered: list[list[str | list[str]]] = []
-    pending: list[tuple[list[str], str]] = []
+    pending: list[tuple[list[str], str, object | None]] = []
 
     def flush() -> None:
-        sources = [text for _, text in pending]
+        sources = [text for _, text, _ in pending]
         hypotheses = translator.translate(sources, _BATCH_SIZE, 3, direction)
         # Beam search can choose immediate EOS for an isolated phrase. Retry at
         # chunk level so a successful neighbour never masks a missing translation.
@@ -144,9 +168,13 @@ def translate_blocks(translator: Translator, blocks: list[str], direction: str,
             marker = "[未译原文]" if direction == "en-zh" else "[Untranslated source]"
             for i, retry in zip(missing, retries, strict=True):
                 hypotheses[i] = retry if retry.strip() else f"{marker} {sources[i].strip()}"
-        for (line, _), hypothesis in zip(pending, hypotheses, strict=True):
+        for (line, _, protected), hypothesis in zip(pending, hypotheses, strict=True):
+            if protected is not None:
+                hypothesis = restore_academic_spans(hypothesis, protected, direction)
             line.append(hypothesis)
         pending.clear()
+
+    use_protection = protect_academic or bool(custom_glossary)
 
     for block in blocks:
         parts = []
@@ -163,7 +191,15 @@ def translate_blocks(translator: Translator, blocks: list[str], direction: str,
             translations: list[str] = []
             parts.append(translations)
             for chunk in _chunks(line, fits):
-                pending.append((translations, chunk))
+                if use_protection:
+                    protected = protect_academic_spans(
+                        chunk, direction,
+                        protect_spans=protect_academic,
+                        custom_glossary=custom_glossary,
+                    )
+                    pending.append((translations, protected.text, protected))
+                else:
+                    pending.append((translations, chunk, None))
                 if len(pending) == _BATCH_SIZE:
                     flush()
     if pending:

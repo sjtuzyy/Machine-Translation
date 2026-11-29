@@ -4,9 +4,14 @@ const byId = (id) => document.getElementById(id);
 const source = byId("source");
 const target = byId("target");
 const auto = byId("auto");
+const modelEngine = byId("model-engine");
+const useBuiltinGlossary = byId("use-builtin-glossary");
+const customGlossary = byId("custom-glossary");
+const textAcademic = byId("text-academic");
 const textSpelling = byId("text-spelling");
 const translateButton = byId("translate");
 const textStatus = byId("text-status");
+const matchedTerms = byId("matched-terms");
 const wordWarnings = byId("word-warnings");
 const suggestionPanel = byId("spelling-suggestions");
 const suggestionChoices = byId("suggestion-choices");
@@ -55,9 +60,31 @@ function resetCopy() {
 }
 
 function clearWordFeedback() {
+  matchedTerms.replaceChildren();
   wordWarnings.replaceChildren();
   suggestionPanel.hidden = true;
   suggestionChoices.replaceChildren();
+}
+
+function showMatchedTerms(panel, terms) {
+  panel.replaceChildren();
+  if (!Array.isArray(terms) || !terms.length) return;
+  const label = document.createElement("span");
+  label.className = "term-label";
+  label.textContent = "命中术语参考：";
+  panel.append(label);
+  const shown = terms.slice(0, 12);
+  for (const item of shown) {
+    const chip = document.createElement("span");
+    chip.className = "term-chip";
+    chip.textContent = item.source + " → " + item.target;
+    panel.append(chip);
+  }
+  if (terms.length > shown.length) {
+    const more = document.createElement("span");
+    more.textContent = "等共 " + terms.length + " 项";
+    panel.append(more);
+  }
 }
 
 function showWordWarnings(panel, warnings, trainingVocabularyAvailable) {
@@ -151,7 +178,15 @@ async function translateText() {
     const response = await fetch("/api/translate", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: original, direction, correct_spelling: correctSpelling }),
+      body: JSON.stringify({
+        text: original,
+        direction,
+        engine: modelEngine.value,
+        correct_spelling: correctSpelling,
+        academic_mode: textAcademic.checked,
+        use_builtin_glossary: useBuiltinGlossary.checked,
+        custom_glossary: customGlossary.value,
+      }),
       signal: controller.signal,
     });
     if (!response.ok) throw await serverError(response);
@@ -166,6 +201,7 @@ async function translateText() {
       message += " 已纠正 " + changes.length + " 种拼写（" + examples.join("、") + (changes.length > 3 ? "等）。" : "）。");
     }
     status(textStatus, message);
+    showMatchedTerms(matchedTerms, result.matched_terms || []);
     if (direction === "en-zh") {
       showWordWarnings(wordWarnings, result.word_warnings || [], result.training_vocabulary_available);
     }
@@ -190,6 +226,10 @@ source.addEventListener("compositionstart", () => {
 source.addEventListener("compositionend", () => { composing = false; invalidateText(); });
 source.addEventListener("input", invalidateText);
 textSpelling.addEventListener("change", invalidateText);
+textAcademic.addEventListener("change", invalidateText);
+modelEngine.addEventListener("change", invalidateText);
+useBuiltinGlossary.addEventListener("change", invalidateText);
+customGlossary.addEventListener("input", invalidateText);
 source.addEventListener("keydown", (event) => {
   if ((event.ctrlKey || event.metaKey) && event.key === "Enter" && !event.isComposing) {
     event.preventDefault();
@@ -238,8 +278,11 @@ copyButton.addEventListener("click", async () => {
 const picker = byId("file");
 const dropzone = byId("dropzone");
 const docStatus = byId("doc-status");
+const docMatchedTerms = byId("doc-matched-terms");
 const docWarnings = byId("doc-word-warnings");
 const docDirection = byId("doc-direction");
+const docOutputMode = byId("doc-output-mode");
+const docAcademic = byId("doc-academic");
 const docSpelling = byId("doc-spelling");
 const exportButton = byId("export");
 const fileHint = byId("file-hint").textContent;
@@ -252,7 +295,9 @@ function updateDocument() {
   byId("file-hint").textContent = selectedFile
     ? (selectedFile.size / 1024 / 1024).toFixed(2) + " MB · 点击更换文档" : fileHint;
   docSpelling.closest("label").hidden = docDirection.value !== "en-zh";
-  dropzone.disabled = docDirection.disabled = docSpelling.disabled = picker.disabled = exporting;
+  const isPdf = !selectedFile || /\.pdf$/i.test(selectedFile.name);
+  docOutputMode.hidden = !isPdf;
+  dropzone.disabled = docDirection.disabled = docOutputMode.disabled = docAcademic.disabled = docSpelling.disabled = picker.disabled = exporting;
   exportButton.disabled = exporting || !selectedFile;
   exportButton.querySelector("span").textContent = exporting ? "正在处理…" : "翻译并下载";
   byId("doc-progress").hidden = !exporting;
@@ -260,6 +305,7 @@ function updateDocument() {
 
 function selectFiles(files) {
   if (exporting || !files.length) return;
+  docMatchedTerms.replaceChildren();
   docWarnings.replaceChildren();
   const file = files[0];
   let error = "";
@@ -315,13 +361,19 @@ exportButton.addEventListener("click", async () => {
   const body = new FormData();
   body.append("file", selectedFile);
   body.append("direction", docDirection.value);
+  body.append("engine", modelEngine.value);
   body.append("correct_spelling", String(docDirection.value === "en-zh" && docSpelling.checked));
+  body.append("academic_mode", String(docAcademic.checked));
+  body.append("output_mode", docOutputMode.value);
+  body.append("use_builtin_glossary", String(useBuiltinGlossary.checked));
+  body.append("custom_glossary", customGlossary.value);
   exporting = true;
+  docMatchedTerms.replaceChildren();
   docWarnings.replaceChildren();
   updateDocument();
   status(docStatus, "正在翻译文档，较长的文件可能需要一些时间…");
   try {
-    const headers = docDirection.value === "en-zh" ? { Accept: "multipart/form-data" } : {};
+    const headers = { Accept: "multipart/form-data" };
     const response = await fetch("/api/document", { method: "POST", body, headers });
     if (!response.ok) throw await serverError(response);
     let file, name, metadata;
@@ -348,7 +400,12 @@ exportButton.addEventListener("click", async () => {
     setTimeout(() => URL.revokeObjectURL(url), 60000);
     const corrected = Number(response.headers.get("X-Spelling-Corrections"));
     status(docStatus, "已开始下载「" + name + "」。" + (corrected > 0 ? " 已纠正 " + corrected + " 种拼写。" : ""));
-    if (metadata) showWordWarnings(docWarnings, metadata.word_warnings, metadata.training_vocabulary_available);
+    if (metadata) {
+      showMatchedTerms(docMatchedTerms, metadata.matched_terms || []);
+      if (docDirection.value === "en-zh") {
+        showWordWarnings(docWarnings, metadata.word_warnings || [], metadata.training_vocabulary_available);
+      }
+    }
   } catch (error) {
     status(docStatus, error instanceof TypeError ? "连接失败，请确认翻译服务正在运行。" : error.message, true);
   } finally {

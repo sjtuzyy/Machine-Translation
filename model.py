@@ -66,18 +66,31 @@ class TransformerMT(nn.Module):
         memory = self.encoder(self._embed(src), src_key_padding_mask=src_padding)
         return self.output(self._decode(tgt_in, memory, src_padding, tgt_in.eq(PAD)))
 
+    @staticmethod
+    def _apply_repetition_penalty(logits: Tensor, history: Tensor, penalty: float) -> Tensor:
+        """Discourage repeating tokens already generated in each sequence."""
+        if penalty <= 1.0 or history.size(1) <= 1:
+            return logits
+        prev = history[:, 1:]  # exclude BOS
+        gathered = logits.gather(1, prev)
+        penalized = torch.where(gathered > 0, gathered / penalty, gathered * penalty)
+        return logits.scatter(1, prev, penalized)
+
     @torch.inference_mode()
-    def generate(self, src: Tensor, max_len: int | None = None, beam_size: int = 1) -> Tensor:
+    def generate(self, src: Tensor, max_len: int | None = None, beam_size: int = 1,
+                 repetition_penalty: float = 1.0) -> Tensor:
         """Greedy (1) or beam decoding (>1). Call eval() first to disable dropout."""
         limit = self.max_len if max_len is None else max_len
         if not 2 <= limit <= self.max_len:
             raise ValueError(f"Generation length must be in [2, {self.max_len}].")
         if not 1 <= beam_size <= self.output.out_features - len(self.blocked_tokens) - 1:
             raise ValueError("Beam size must be positive and fit the content vocabulary.")
+        if repetition_penalty < 1.0 or not math.isfinite(repetition_penalty):
+            raise ValueError("repetition_penalty must be finite and >= 1.0.")
         src_padding = src.eq(PAD)
         memory = self.encoder(self._embed(src), src_key_padding_mask=src_padding)
         if beam_size > 1:
-            return self._beam_search(memory, src_padding, limit, beam_size)
+            return self._beam_search(memory, src_padding, limit, beam_size, repetition_penalty)
         tokens = src.new_full((src.size(0), limit), PAD)
         tokens[:, 0] = BOS
         finished = torch.zeros(src.size(0), dtype=torch.bool, device=src.device)
@@ -86,7 +99,7 @@ class TransformerMT(nn.Module):
                 tokens[:, step] = torch.where(finished, PAD, EOS)
                 break
             hidden = self._decode(tokens[:, :step], memory, src_padding)
-            logits = self.output(hidden[:, -1])
+            logits = self._apply_repetition_penalty(self.output(hidden[:, -1]), tokens[:, :step], repetition_penalty)
             logits[:, self.blocked_tokens] = -torch.inf
             next_token = logits.argmax(dim=-1).masked_fill(finished, PAD)
             tokens[:, step] = next_token
@@ -95,7 +108,8 @@ class TransformerMT(nn.Module):
                 break
         return tokens[:, :step + 1]
 
-    def _beam_search(self, memory: Tensor, src_padding: Tensor, limit: int, width: int) -> Tensor:
+    def _beam_search(self, memory: Tensor, src_padding: Tensor, limit: int, width: int,
+                     repetition_penalty: float = 1.0) -> Tensor:
         """Rank completions by log P(y|x) / ((5 + length) / 6)^0.6, counting EOS."""
         batch = memory.size(0)
         device = memory.device
@@ -110,8 +124,10 @@ class TransformerMT(nn.Module):
         max_penalty = ((5 + limit - 1) / 6) ** 0.6
 
         for step in range(1, limit):
-            hidden = self._decode(live.flatten(0, 1), memory, src_padding)
-            log_probs = self.output(hidden[:, -1]).float().log_softmax(dim=-1)
+            flat_live = live.flatten(0, 1)
+            hidden = self._decode(flat_live, memory, src_padding)
+            logits = self._apply_repetition_penalty(self.output(hidden[:, -1]).float(), flat_live, repetition_penalty)
+            log_probs = logits.log_softmax(dim=-1)
             candidates = scores.unsqueeze(-1) + log_probs.view(batch, width, -1)
             eos_score, eos_parent = candidates[:, :, EOS].max(dim=1)
             eligible = torch.ones_like(eos_score, dtype=torch.bool)

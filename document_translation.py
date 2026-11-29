@@ -5,10 +5,13 @@ from __future__ import annotations
 import re
 import unicodedata
 import zlib
+from collections import Counter
 from collections.abc import Callable
+from dataclasses import dataclass
 from functools import lru_cache
 from io import BytesIO
 from itertools import chain
+from statistics import median
 from zipfile import BadZipFile, ZipFile
 
 import pymupdf
@@ -20,6 +23,142 @@ MAX_CHARS = 500_000
 MAX_PAGES = 200
 MAX_EXPANDED = 100 * 1024 * 1024
 Translate = Callable[[list[str]], list[str]]
+
+_LIGATURES = str.maketrans({
+    "\ufb00": "ff",
+    "\ufb01": "fi",
+    "\ufb02": "fl",
+    "\ufb03": "ffi",
+    "\ufb04": "ffl",
+    "\ufb05": "st",
+    "\ufb06": "st",
+    "\u00ad": "",
+})
+_HYPHEN_BREAK = re.compile(r"(?<=[A-Za-z])[-‐‑]\s*\n\s*(?=[a-z])")
+_REFERENCES_HEADING = re.compile(
+    r"^(?:\d+(?:\.\d+)*\.?\s+)?(?:references|bibliography|参考文献)\s*$", re.I
+)
+_APPENDIX_HEADING = re.compile(
+    r"^(?:appendix\b|supplementary\s+material|附录|[A-Z]\.\s+\S)", re.I
+)
+_ABSTRACT_HEADING = re.compile(
+    r"^(?:abstract|摘要|1\.?\s+introduction|1\.?\s+引言)\b", re.I
+)
+_CAPTION_PREFIX = re.compile(r"^(?:Fig\.|Figure|Table|Tab\.|Algorithm|Alg\.)\s*\d+[:.\s]", re.I)
+_EMAIL_OR_AFFIL = re.compile(
+    r"(?:[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}|\b(?:University|Institute|Laboratory|Lab|Department|School|College|Research|Academy|Google|Microsoft|Meta|OpenAI|DeepMind)\b)",
+    re.I,
+)
+_MATH_FONT = re.compile(r"(?:cmmi|cmsy|cmex|msam|msbm|mtmi|mtsy|stix|cambria\s*math|symbol|euclid|mtex|math)", re.I)
+_MONO_FONT = re.compile(r"(?:cmtt|courier|mono|consolas|menlo|fira\s*code|inconsolata|typewriter)", re.I)
+_PAGE_NUMBER = re.compile(r"^(?:-\s*)?\d{1,4}(?:\s*-)?$")
+_MATH_SYMBOL = re.compile(r"[=≤≥≈≠±×÷∑∏∫∂∇∈∉⊂⊆∪∩∀∃→←↔⇒⇔√∞α-ωΑ-Ω]")
+_TERMINAL_PUNCT = (".", "!", "?", ":", ";", "。", "！", "？", "：", "；", "”", "\"", ")", "]")
+
+
+@dataclass
+class PdfBlock:
+    text: str
+    role: str = "body"  # "title" | "author" | "heading" | "caption" | "body" | "code" | "table" | "reference" | "equation"
+    translate: bool = True
+    font_size: float = 10.5
+    bbox: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)
+
+
+def clean_pdf_text(raw: str, *, dehyphenate: bool = True) -> str:
+    """Normalize PDF ligatures, soft hyphens, and optionally rejoin hyphenated line breaks."""
+    text = raw.translate(_LIGATURES)
+    if dehyphenate:
+        text = _HYPHEN_BREAK.sub("", text)
+    return " ".join(text.split())
+
+
+def _is_equation_block(text: str, *, math_font_ratio: float = 0.0) -> bool:
+    stripped = text.strip()
+    if not stripped or len(stripped) > 350:
+        return False
+    # Prose sentences have multiple consecutive 4+ letter words.
+    prose_pairs = len(re.findall(r"\b[A-Za-z]{4,}\s+[A-Za-z]{4,}\b", stripped))
+    if math_font_ratio >= 0.45 and prose_pairs < 2:
+        return True
+    if prose_pairs >= 2:
+        return False
+    symbols = len(_MATH_SYMBOL.findall(stripped))
+    if symbols >= 2:
+        return True
+    # Single equation like "(1) y = Wx + b" or "L(θ) = ..."
+    if symbols >= 1 and re.search(r"\(\d+(?:\.\d+)*\)\s*$", stripped):
+        return True
+    return False
+
+
+def _is_code_block(text: str, *, mono_font_ratio: float = 0.0) -> bool:
+    stripped = text.strip()
+    if not stripped:
+        return False
+    if mono_font_ratio >= 0.65:
+        return True
+    return False
+
+
+def _can_merge_body(prev: PdfBlock, nxt: PdfBlock) -> bool:
+    return (
+        prev.role == "body"
+        and nxt.role == "body"
+        and prev.translate
+        and nxt.translate
+        and abs(prev.font_size - nxt.font_size) <= 1.5
+        and not prev.text.rstrip().endswith(_TERMINAL_PUNCT)
+        and bool(nxt.text)
+        and (nxt.text[0].islower() or nxt.text[0] in ",;)]")
+    )
+
+
+def _join_block_text(prev: PdfBlock, nxt: PdfBlock) -> None:
+    if prev.text.endswith(("-", "‐", "‑")) and nxt.text[0].islower():
+        prev.text = prev.text[:-1] + nxt.text
+    else:
+        prev.text = prev.text + " " + nxt.text
+
+
+def _merge_academic_paragraphs(blocks: list[PdfBlock]) -> list[PdfBlock]:
+    """Merge body blocks split across columns or lines mid-sentence."""
+    merged: list[PdfBlock] = []
+    for block in blocks:
+        if merged and _can_merge_body(merged[-1], block):
+            _join_block_text(merged[-1], block)
+            continue
+        merged.append(block)
+    return merged
+
+
+def _merge_cross_page_paragraphs(pages: list[list[PdfBlock]]) -> list[list[PdfBlock]]:
+    """Merge the last body block on page N with the first body block on page N+1 across floating figures/tables."""
+    floating_roles = {"caption", "table", "code", "equation"}
+    for idx in range(len(pages) - 1):
+        curr = pages[idx]
+        nxt = pages[idx + 1]
+        if not curr or not nxt:
+            continue
+        last_body_idx = None
+        for i in range(len(curr) - 1, -1, -1):
+            if curr[i].role == "body":
+                last_body_idx = i
+                break
+            if curr[i].role not in floating_roles:
+                break
+        first_body_idx = None
+        for j in range(len(nxt)):
+            if nxt[j].role == "body":
+                first_body_idx = j
+                break
+            if nxt[j].role not in floating_roles:
+                break
+        if last_body_idx is not None and first_body_idx is not None:
+            if _can_merge_body(curr[last_body_idx], nxt[first_body_idx]):
+                _join_block_text(curr[last_body_idx], nxt[first_body_idx])
+                nxt.pop(first_body_idx)
+    return pages
 
 
 def _translate(texts: list[str], callback: Translate) -> list[str]:
@@ -219,7 +358,78 @@ def _reading_order(blocks, page_width):
             yield block
 
 
-def _extract_pages(data):
+def _extract_dict_blocks(page, *, skip_vertical: bool = False):
+    """Extract native text blocks with dominant font size, math/mono font ratios, and bbox."""
+    raw = page.get_text("dict", flags=pymupdf.TEXTFLAGS_DICT & ~pymupdf.TEXT_PRESERVE_IMAGES)
+    extracted = []
+    for block in raw.get("blocks", ()):
+        if block.get("type") != 0:
+            continue
+        lines_text = []
+        sizes = []
+        total_chars = 0
+        math_chars = 0
+        mono_chars = 0
+        for line in block.get("lines", ()):
+            direction = line.get("dir", (1.0, 0.0))
+            if skip_vertical and abs(direction[0]) < 0.5:
+                continue
+            span_parts = []
+            for span in line.get("spans", ()):
+                txt = span.get("text", "")
+                if txt:
+                    span_parts.append(txt)
+                    stripped = "".join(txt.split())
+                    if stripped:
+                        n = len(stripped)
+                        total_chars += n
+                        sizes.append((span.get("size", 10.0), n))
+                        font_name = span.get("font", "") or ""
+                        if _MATH_FONT.search(font_name):
+                            math_chars += n
+                        if _MONO_FONT.search(font_name):
+                            mono_chars += n
+            joined = "".join(span_parts)
+            if joined.strip():
+                lines_text.append(joined)
+        if not lines_text:
+            continue
+        full_text = "\n".join(lines_text)
+        dominant_size = max(sizes, key=lambda item: item[1])[0] if sizes else 10.0
+        math_ratio = math_chars / total_chars if total_chars else 0.0
+        mono_ratio = mono_chars / total_chars if total_chars else 0.0
+        x0, y0, x1, y1 = block["bbox"]
+        extracted.append((x0, y0, x1, y1, full_text, dominant_size, math_ratio, mono_ratio))
+    return extracted
+
+
+def _detect_table_rects(page) -> list[pymupdf.Rect]:
+    """Safely detect table bounding boxes using PyMuPDF's built-in table finder."""
+    try:
+        finder = page.find_tables()
+    except Exception:
+        return []
+    rects = []
+    for table in getattr(finder, "tables", ()) or ():
+        bbox = getattr(table, "bbox", None)
+        if bbox is not None:
+            rect = pymupdf.Rect(bbox)
+            if not rect.is_empty and rect.width > 40 and rect.height > 20:
+                rects.append(rect)
+    return rects
+
+
+def _inside_any_table(bbox: tuple[float, float, float, float], table_rects: list[pymupdf.Rect]) -> bool:
+    if not table_rects:
+        return False
+    rect = pymupdf.Rect(bbox)
+    area = rect.get_area()
+    if area <= 0:
+        return False
+    return any((rect & tr).get_area() / area >= 0.6 for tr in table_rects)
+
+
+def _extract_pages(data, *, academic_mode: bool = False) -> list[list[PdfBlock]]:
     if b"%PDF-" not in data[:1024]:
         raise ValueError("文件内容不是有效的 PDF。")
     with pymupdf.open(stream=data, filetype="pdf") as document:
@@ -227,32 +437,135 @@ def _extract_pages(data):
             raise ValueError("请先解除 PDF 文件的密码保护。")
         if document.page_count > MAX_PAGES:
             raise ValueError(f"PDF 超过 {MAX_PAGES} 页，请拆分后上传。")
-        pages = []
+        raw_pages: list[tuple[float, list[tuple], list[pymupdf.Rect]]] = []
         unreadable = []
-        characters = 0
+        all_body_sizes: list[float] = []
+        margin_counter: Counter[str] = Counter()
+
         for page in document:
-            blocks = page.get_text("blocks", flags=pymupdf.TEXTFLAGS_BLOCKS & ~pymupdf.TEXT_PRESERVE_IMAGES)
-            native = [b for b in blocks if b[6] == 0 and b[4].strip()]
+            native = _extract_dict_blocks(page, skip_vertical=academic_mode)
             # Missing Unicode mappings can look selectable while extracting only tofu/PUA.
             broken_mapping = any(ch == "\ufffd" or unicodedata.category(ch) == "Co"
                                  for b in native for ch in b[4])
+            page_height = page.cropbox.height or 792.0
+            table_rects = _detect_table_rects(page) if (academic_mode and native and not broken_mapping) else []
             if native and not broken_mapping:
-                combined = [*native, *_image_blocks(page, native)]
-                ordered = _reading_order(combined, page.cropbox.width)
-                paragraphs = [" ".join(b[4].split()) for b in ordered]
+                if academic_mode:
+                    combined = native
+                else:
+                    native_compat = [(b[0], b[1], b[2], b[3], b[4]) for b in native]
+                    ocr_extras = [(ib[0], ib[1], ib[2], ib[3], ib[4], 10.5, 0.0, 0.0)
+                                  for ib in _image_blocks(page, native_compat)]
+                    combined = [*native, *ocr_extras]
+                ordered = list(_reading_order(combined, page.cropbox.width))
+                if academic_mode:
+                    for b in ordered:
+                        if len(b[4].strip()) >= 40:
+                            all_body_sizes.append(b[5])
+                        if b[1] < page_height * 0.08 or b[3] > page_height * 0.92:
+                            norm = re.sub(r"\d+", "#", " ".join(b[4].split()).lower())
+                            if norm and len(norm) <= 120:
+                                margin_counter[norm] += 1
+                raw_pages.append((page_height, ordered, table_rects))
             elif page.get_bboxlog():
                 text = _ocr(page)
-                paragraphs = [line.strip() for line in text.splitlines() if line.strip()]
-                if not paragraphs:
+                lines = [(0.0, float(i * 15), page.cropbox.width, float((i + 1) * 15), line.strip(), 10.5, 0.0, 0.0)
+                         for i, line in enumerate(text.splitlines()) if line.strip()]
+                if not lines:
                     unreadable.append(str(page.number + 1))
+                raw_pages.append((page_height, lines, []))
             else:
-                paragraphs = []
-            characters += sum(map(len, paragraphs))
-            if characters > MAX_CHARS:
-                raise ValueError("文档文字超过 50 万字符，请拆分后上传。")
-            pages.append(paragraphs)
+                raw_pages.append((page_height, [], []))
+
         if unreadable:
             raise ValueError(f"PDF 第 {', '.join(unreadable)} 页无法识别文字，请上传清晰扫描件。")
+
+        body_size = median(all_body_sizes) if all_body_sizes else 10.0
+        repeated_margins = {k for k, count in margin_counter.items() if count >= 2}
+        in_references = False
+        seen_title = False
+        seen_abstract = False
+        pages: list[list[PdfBlock]] = []
+        characters = 0
+
+        for page_index, (page_height, ordered, table_rects) in enumerate(raw_pages):
+            page_blocks: list[PdfBlock] = []
+            for x0, y0, x1, y1, raw_text, font_size, math_ratio, mono_ratio in ordered:
+                cleaned = clean_pdf_text(raw_text, dehyphenate=True)
+                if not cleaned:
+                    continue
+                bbox = (x0, y0, x1, y1)
+                if academic_mode:
+                    is_margin = y0 < page_height * 0.08 or y1 > page_height * 0.92
+                    if is_margin:
+                        if _PAGE_NUMBER.fullmatch(cleaned):
+                            continue
+                        norm = re.sub(r"\d+", "#", cleaned.lower())
+                        if norm in repeated_margins:
+                            continue
+                    # Detect References / Appendix section transitions.
+                    if _REFERENCES_HEADING.fullmatch(cleaned):
+                        in_references = True
+                        page_blocks.append(PdfBlock(cleaned, role="heading", translate=True,
+                                                    font_size=font_size, bbox=bbox))
+                        continue
+                    if in_references and _APPENDIX_HEADING.match(cleaned) and len(cleaned) <= 80:
+                        in_references = False
+                    if in_references:
+                        page_blocks.append(PdfBlock(cleaned, role="reference", translate=False,
+                                                    font_size=font_size, bbox=bbox))
+                        continue
+                    # Preserve table cell blocks so metrics and layouts are not mangled.
+                    if _inside_any_table(bbox, table_rects) and not _CAPTION_PREFIX.match(cleaned):
+                        page_blocks.append(PdfBlock(cleaned, role="table", translate=False,
+                                                    font_size=font_size, bbox=bbox))
+                        continue
+                    # Page 1 title & author/affiliation detection.
+                    if page_index == 0 and _ABSTRACT_HEADING.match(cleaned):
+                        seen_abstract = True
+                    if page_index == 0 and not seen_abstract and font_size >= body_size * 1.35 and len(cleaned) <= 220:
+                        seen_title = True
+                        page_blocks.append(PdfBlock(cleaned, role="title", translate=True,
+                                                    font_size=font_size, bbox=bbox))
+                        continue
+                    if page_index == 0 and seen_title and not seen_abstract and len(cleaned) <= 300:
+                        # Author names, affiliations, and emails between title and Abstract.
+                        if _EMAIL_OR_AFFIL.search(cleaned) or len(cleaned) <= 160:
+                            page_blocks.append(PdfBlock(cleaned, role="author", translate=False,
+                                                        font_size=font_size, bbox=bbox))
+                            continue
+                    if _CAPTION_PREFIX.match(cleaned):
+                        page_blocks.append(PdfBlock(cleaned, role="caption", translate=True,
+                                                    font_size=font_size, bbox=bbox))
+                        continue
+                    if font_size >= body_size * 1.15 and len(cleaned) <= 140:
+                        page_blocks.append(PdfBlock(cleaned, role="heading", translate=True,
+                                                    font_size=font_size, bbox=bbox))
+                        continue
+                    if _is_code_block(cleaned, mono_font_ratio=mono_ratio):
+                        page_blocks.append(PdfBlock(cleaned, role="code", translate=False,
+                                                    font_size=font_size, bbox=bbox))
+                        continue
+                    if _is_equation_block(cleaned, math_font_ratio=math_ratio):
+                        page_blocks.append(PdfBlock(cleaned, role="equation", translate=False,
+                                                    font_size=font_size, bbox=bbox))
+                        continue
+                    page_blocks.append(PdfBlock(cleaned, role="body", translate=True,
+                                                font_size=font_size, bbox=bbox))
+                else:
+                    page_blocks.append(PdfBlock(cleaned, role="body", translate=True,
+                                                font_size=font_size, bbox=bbox))
+
+            if academic_mode:
+                page_blocks = _merge_academic_paragraphs(page_blocks)
+
+            characters += sum(len(b.text) for b in page_blocks)
+            if characters > MAX_CHARS:
+                raise ValueError("文档文字超过 50 万字符，请拆分后上传。")
+            pages.append(page_blocks)
+
+        if academic_mode:
+            pages = _merge_cross_page_paragraphs(pages)
         return pages
 
 
@@ -276,46 +589,157 @@ def _wrapped_lines(text, measure, width):
             remaining = remaining[cut:].lstrip()
 
 
-def _pdf(data: bytes, callback: Translate) -> bytes:
-    pages = _extract_pages(data)
-    translated = iter(_translate([text for page in pages for text in page], callback))
-    # The font is bundled with MuPDF, embeds both Chinese and Latin glyphs, and works offline.
+def _pdf_side_by_side(data: bytes, pages: list[list[PdfBlock]], translated_iter) -> bytes:
+    """Create a double-width PDF: exact original paper page on the left, translated text on the right."""
     font = pymupdf.Font("cjk")
-    size, margin, line_height = 11, 48, 17
-    paper = pymupdf.paper_rect("a4")
+    role_styles = {
+        "title": (13.5, 19.5, (0.08, 0.16, 0.14)),
+        "author": (8.5, 12.5, (0.36, 0.42, 0.39)),
+        "heading": (11.5, 17.0, (0.08, 0.35, 0.27)),
+        "caption": (9.2, 14.0, (0.15, 0.30, 0.25)),
+        "body": (9.8, 15.0, (0.09, 0.12, 0.11)),
+        "code": (8.5, 12.5, (0.22, 0.26, 0.24)),
+        "reference": (8.5, 12.5, (0.35, 0.39, 0.37)),
+        "equation": (9.0, 13.5, (0.20, 0.26, 0.24)),
+    }
 
-    @lru_cache(maxsize=8192)
-    def measure(char):
-        return font.text_length(char, fontsize=size)
+    @lru_cache(maxsize=16384)
+    def measure(char: str, fontsize: float) -> float:
+        return font.text_length(char, fontsize=fontsize)
 
-    with pymupdf.open() as output:
-        for paragraphs in pages:
-            page = output.new_page(width=paper.width, height=paper.height)
-            writer = pymupdf.TextWriter(paper)
-            y = margin + size
-            for _ in paragraphs:
-                for line in _wrapped_lines(next(translated), measure, paper.width - 2 * margin):
-                    if y > paper.height - margin:
-                        writer.write_text(page)
-                        page = output.new_page(width=paper.width, height=paper.height)
-                        writer = pymupdf.TextWriter(paper)
-                        y = margin + size
+    with pymupdf.open(stream=data, filetype="pdf") as src_doc, pymupdf.open() as output:
+        for page_index, blocks in enumerate(pages):
+            src_page = src_doc[page_index]
+            w, h = src_page.rect.width, src_page.rect.height
+            margin = max(28.0, min(42.0, w * 0.06))
+            right_x = w + margin
+            right_width = w - 2 * margin
+
+            def new_spread(show_source: bool):
+                spread = output.new_page(width=w * 2, height=h)
+                if show_source:
+                    spread.show_pdf_page(pymupdf.Rect(0, 0, w, h), src_doc, page_index)
+                else:
+                    note_writer = pymupdf.TextWriter(spread.rect)
+                    note_writer.append((margin, margin + 12.0), f"第 {page_index + 1} 页译文续页", font=font, fontsize=9.5)
+                    note_writer.write_text(spread, color=(0.45, 0.50, 0.47))
+                spread.draw_line((w, 0), (w, h), color=(0.82, 0.86, 0.83), width=0.8)
+                return spread
+
+            out_page = new_spread(show_source=True)
+            y = margin + 11.0
+
+            def write_right(text: str, fontsize: float, line_height: float, color: tuple[float, float, float]):
+                nonlocal out_page, y
+                writer = pymupdf.TextWriter(out_page.rect)
+                for line in _wrapped_lines(text, lambda ch: measure(ch, fontsize), right_width):
+                    if y > h - margin:
+                        if not writer.text_rect.is_empty:
+                            writer.write_text(out_page, color=color)
+                        out_page = new_spread(show_source=False)
+                        writer = pymupdf.TextWriter(out_page.rect)
+                        y = margin + fontsize
                     if line:
-                        writer.append((margin, y), line, font=font, fontsize=size)
+                        writer.append((right_x, y), line, font=font, fontsize=fontsize)
                     y += line_height
-                y += 5
-            if not writer.text_rect.is_empty:
-                writer.write_text(page)
+                if not writer.text_rect.is_empty:
+                    writer.write_text(out_page, color=color)
+
+            for block in blocks:
+                # Tables are already rendered crisply on the left original page; skip raw cell dumps on the right.
+                if block.role == "table":
+                    continue
+                fontsize, line_height, color = role_styles.get(block.role, role_styles["body"])
+                if block.role == "heading":
+                    y += 5.0
+                text_to_render = next(translated_iter) if block.translate else block.text
+                write_right(text_to_render, fontsize, line_height, color)
+                y += 4.5
         return output.tobytes(garbage=3, deflate=True)
 
 
-def translate_document(data: bytes, extension: str, translate_blocks: Translate) -> tuple[bytes, str]:
+def _pdf(data: bytes, callback: Translate, *, academic_mode: bool = False,
+         output_mode: str = "translated") -> bytes:
+    if output_mode not in ("translated", "bilingual", "side_by_side"):
+        raise ValueError("不支持的 PDF 输出格式，请选择 translated、bilingual 或 side_by_side。")
+    pages = _extract_pages(data, academic_mode=academic_mode)
+    if not any(pages):
+        raise ValueError("文档中没有可翻译的文字。")
+    to_translate = [block.text for page in pages for block in page if block.translate]
+    translated_iter = iter(_translate(to_translate, callback)) if to_translate else iter(())
+
+    if output_mode == "side_by_side":
+        return _pdf_side_by_side(data, pages, translated_iter)
+
+    # The font is bundled with MuPDF, embeds both Chinese and Latin glyphs, and works offline.
+    font = pymupdf.Font("cjk")
+    margin = 48
+    paper = pymupdf.paper_rect("a4")
+    max_width = paper.width - 2 * margin
+
+    role_styles = {
+        "title": (15.0, 22.0, (0.08, 0.16, 0.14)),
+        "author": (9.2, 13.5, (0.36, 0.42, 0.39)),
+        "heading": (12.5, 19.0, (0.08, 0.35, 0.27)),
+        "caption": (9.8, 15.0, (0.15, 0.30, 0.25)),
+        "body": (10.5, 16.5, (0.09, 0.12, 0.11)),
+        "code": (9.0, 13.5, (0.22, 0.26, 0.24)),
+        "table": (9.0, 13.5, (0.28, 0.33, 0.31)),
+        "reference": (9.0, 13.5, (0.32, 0.36, 0.34)),
+        "equation": (9.5, 14.5, (0.20, 0.26, 0.24)),
+    }
+    source_color = (0.40, 0.45, 0.42)
+
+    @lru_cache(maxsize=16384)
+    def measure(char: str, fontsize: float) -> float:
+        return font.text_length(char, fontsize=fontsize)
+
+    with pymupdf.open() as output:
+        for blocks in pages:
+            page = output.new_page(width=paper.width, height=paper.height)
+            y = margin + 12.0
+
+            def write_paragraph(text: str, fontsize: float, line_height: float, color: tuple[float, float, float]):
+                nonlocal page, y
+                writer = pymupdf.TextWriter(paper)
+                for line in _wrapped_lines(text, lambda ch: measure(ch, fontsize), max_width):
+                    if y > paper.height - margin:
+                        if not writer.text_rect.is_empty:
+                            writer.write_text(page, color=color)
+                        page = output.new_page(width=paper.width, height=paper.height)
+                        writer = pymupdf.TextWriter(paper)
+                        y = margin + fontsize
+                    if line:
+                        writer.append((margin, y), line, font=font, fontsize=fontsize)
+                    y += line_height
+                if not writer.text_rect.is_empty:
+                    writer.write_text(page, color=color)
+
+            for block in blocks:
+                fontsize, line_height, color = role_styles.get(block.role, role_styles["body"])
+                if block.role == "heading":
+                    y += 6.0
+                if block.translate:
+                    translated_text = next(translated_iter)
+                    if output_mode == "bilingual":
+                        src_size = max(8.5, fontsize - 1.5)
+                        write_paragraph(block.text, src_size, src_size * 1.45, source_color)
+                        y += 1.5
+                    write_paragraph(translated_text, fontsize, line_height, color)
+                else:
+                    write_paragraph(block.text, fontsize, line_height, color)
+                y += 7.0 if output_mode == "bilingual" else 5.0
+        return output.tobytes(garbage=3, deflate=True)
+
+
+def translate_document(data: bytes, extension: str, translate_blocks: Translate, *,
+                       academic_mode: bool = False, output_mode: str = "translated") -> tuple[bytes, str]:
     """Translate all collected blocks once and return the complete output and its suffix."""
     if not data or len(data) > MAX_BYTES:
         raise ValueError("请上传非空且不超过 20 MiB 的文档。")
     if extension == ".pdf":
         try:
-            return _pdf(data, translate_blocks), ".pdf"
+            return _pdf(data, translate_blocks, academic_mode=academic_mode, output_mode=output_mode), ".pdf"
         except (pymupdf.FileDataError, pymupdf.mupdf.FzErrorBase) as exc:
             raise ValueError("PDF 损坏，无法读取。") from exc
     if extension == ".docx":

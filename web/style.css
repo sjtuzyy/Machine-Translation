@@ -96,6 +96,16 @@ textarea:focus-visible { outline: 1px solid #719b86; outline-offset: 2px; }
 .spelling-suggestions { margin-top: 8px; padding: 9px 12px; border-left: 3px solid var(--green); border-radius: 4px; background: var(--mint); color: var(--ink); font-size: .875rem; overflow-wrap: anywhere; }
 .suggestion-choices button { padding: 4px 10px; border: 1px solid #9cb5a4; border-radius: 6px; background: white; color: var(--green-dark); font: inherit; }
 .suggestion-choices button:hover { border-color: var(--green); }
+.engine-bar { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px 20px; margin-bottom: 22px; padding: 14px 18px; border: 1px solid var(--line); border-radius: 11px; background: #fff; }
+.engine-select-group { display: flex; align-items: center; gap: 10px; font-size: .875rem; font-weight: 600; }
+.engine-select-group select { padding: 7px 32px 7px 12px; min-height: 36px; appearance: none; border: 1px solid #bdcbbf; border-radius: 6px; background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='m1 1 5 5 5-5' stroke='%233c5b4d' stroke-width='1.5' fill='none'/%3E%3C/svg%3E") right 12px center / 12px 8px no-repeat; color: var(--ink); font-size: .875rem; }
+.glossary-panel { flex: 1 1 280px; font-size: .875rem; color: var(--muted); }
+.glossary-panel summary { cursor: pointer; font-weight: 600; color: var(--green-dark); padding: 7px 0; }
+.glossary-body { display: grid; gap: 8px; margin-top: 8px; }
+.glossary-body textarea { min-height: 76px; margin: 0; padding: 8px 10px; border: 1px solid #bdcbbf; border-radius: 7px; background: #f8faf7; font: .82rem/1.55 "IBM Plex Mono", Consolas, "Microsoft YaHei", monospace; resize: vertical; }
+.matched-terms:not(:empty) { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; padding: 8px 12px; border-left: 3px solid var(--green); border-radius: 4px; background: #eff6f1; color: var(--ink); font-size: .82rem; }
+.matched-terms .term-label { font-weight: 600; color: var(--green-dark); margin-right: 4px; }
+.matched-terms .term-chip { padding: 2px 8px; border-radius: 999px; background: #fff; border: 1px solid #c2d8c9; color: var(--ink); }
 #document-workspace { margin-top: 31px; }
 .document-card { position: relative; display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(300px, .9fr); gap: clamp(16px, 4.2vw, 64px); align-items: center; border: 1px solid var(--line); border-radius: 13px; background: #fff; padding: 20px 22px; overflow: hidden; }
 .dropzone { display: flex; align-items: center; gap: 16px; text-align: left; color: var(--ink); border: 1px dashed #9cb5a4; border-radius: 8px; background: #f5f8f2; padding: 18px; min-height: 89px; width: 100%; }
