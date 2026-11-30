@@ -1,0 +1,182 @@
+[
+  {
+    "epoch": 1,
+    "train_loss": 4.685245923383307,
+    "valid_loss": 4.093739611572975,
+    "valid_by_direction": {
+      "zh-en": 3.4727812402474623,
+      "en-zh": 4.714697982898487
+    },
+    "seconds": 167.49
+  },
+  {
+    "epoch": 2,
+    "train_loss": 3.8804787679449846,
+    "valid_loss": 3.868598212331681,
+    "valid_by_direction": {
+      "zh-en": 3.259871002606796,
+      "en-zh": 4.477325422056566
+    },
+    "seconds": 164.36
+  },
+  {
+    "epoch": 3,
+    "train_loss": 3.7006390018349444,
+    "valid_loss": 3.755754091771589,
+    "valid_by_direction": {
+      "zh-en": 3.1483963385530447,
+      "en-zh": 4.363111844990134
+    },
+    "seconds": 160.51
+  },
+  {
+    "epoch": 4,
+    "train_loss": 3.6076163629427103,
+    "valid_loss": 3.6845067711146404,
+    "valid_by_direction": {
+      "zh-en": 3.078471788776091,
+      "en-zh": 4.29054175345319
+    },
+    "seconds": 154.94
+  },
+  {
+    "epoch": 5,
+    "train_loss": 3.5899411400669545,
+    "valid_loss": 3.72479429717764,
+    "valid_by_direction": {
+      "zh-en": 3.1395335762671417,
+      "en-zh": 4.310055018088138
+    },
+    "seconds": 151.24
+  },
+  {
+    "epoch": 6,
+    "train_loss": 4.4078791261378525,
+    "valid_loss": 4.524823823902285,
+    "valid_by_direction": {
+      "zh-en": 3.865888261156903,
+      "en-zh": 5.183759386647665
+    },
+    "seconds": 169.83
+  },
+  {
+    "epoch": 7,
+    "train_loss": 5.800408455753129,
+    "valid_loss": 6.977031755418987,
+    "valid_by_direction": {
+      "zh-en": 6.665894112679676,
+      "en-zh": 7.288169398158298
+    },
+    "seconds": 148.05
+  },
+  {
+    "epoch": 8,
+    "train_loss": 6.406092978658868,
+    "valid_loss": 5.3582748437477825,
+    "valid_by_direction": {
+      "zh-en": 4.781373054081839,
+      "en-zh": 5.935176633413725
+    },
+    "seconds": 121.56
+  },
+  {
+    "epoch": 9,
+    "train_loss": 6.275890883464453,
+    "valid_loss": 5.455911949170639,
+    "valid_by_direction": {
+      "zh-en": 4.790113335964606,
+      "en-zh": 6.121710562376672
+    },
+    "seconds": 108.7
+  },
+  {
+    "epoch": 10,
+    "train_loss": 6.405267550385925,
+    "valid_loss": 7.420741563471431,
+    "valid_by_direction": {
+      "zh-en": 6.635442099755842,
+      "en-zh": 8.20604102718702
+    },
+    "seconds": 107.84
+  },
+  {
+    "epoch": 11,
+    "train_loss": 6.625752398743847,
+    "valid_loss": 6.787010688196222,
+    "valid_by_direction": {
+      "zh-en": 5.786078079966222,
+      "en-zh": 7.7879432964262225
+    },
+    "seconds": 107.8
+  },
+  {
+    "epoch": 12,
+    "train_loss": 6.93298707790084,
+    "valid_loss": 7.589081576206741,
+    "valid_by_direction": {
+      "zh-en": 6.480263157894737,
+      "en-zh": 8.697899994518746
+    },
+    "seconds": 107.83
+  },
+  {
+    "epoch": 13,
+    "train_loss": 7.687754111172427,
+    "valid_loss": 8.093889128141516,
+    "valid_by_direction": {
+      "zh-en": 7.666643910744773,
+      "en-zh": 8.52113434553826
+    },
+    "seconds": 107.41
+  },
+  {
+    "epoch": 14,
+    "train_loss": 7.5862035360637945,
+    "valid_loss": 7.558394163295722,
+    "valid_by_direction": {
+      "zh-en": 6.63840228186441,
+      "en-zh": 8.478386044727033
+    },
+    "seconds": 107.59
+  },
+  {
+    "epoch": 15,
+    "train_loss": 7.383625678330797,
+    "valid_loss": 7.269002359035252,
+    "valid_by_direction": {
+      "zh-en": 6.546377333724965,
+      "en-zh": 7.991627384345538
+    },
+    "seconds": 107.45
+  },
+  {
+    "epoch": 16,
+    "train_loss": 7.518796538981485,
+    "valid_loss": 8.941626858475491,
+    "valid_by_direction": {
+      "zh-en": 9.665221761239513,
+      "en-zh": 8.218031955711467
+    },
+    "seconds": 107.48
+  },
+  {
+    "epoch": 17,
+    "train_loss": 8.441111549747866,
+    "valid_loss": 7.529025769250641,
+    "valid_by_direction": {
+      "zh-en": 6.708911410239935,
+      "en-zh": 8.349140128261347
+    },
+    "seconds": 107.25
+  },
+  {
+    "epoch": 18,
+    "train_loss": 7.532456315793332,
+    "valid_loss": 7.440754912491863,
+    "valid_by_direction": {
+      "zh-en": 6.568757687294623,
+      "en-zh": 8.312752137689102
+    },
+    "seconds": 107.06
+  }
+]
