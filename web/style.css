@@ -36,9 +36,15 @@ a { color: inherit; text-decoration: none; }
 .brand-icon { display: grid; place-items: center; width: 34px; height: 34px; color: white; background: var(--green); border-radius: 8px; }
 .brand-icon svg { width: 22px; height: 22px; }
 .wordmark [lang] { margin-left: .35rem; font: 1rem Georgia, serif; letter-spacing: -.025em; }
-nav { gap: clamp(16px, 2.6vw, 36px); font-size: .875rem; font-weight: 550; }
+html:lang(en) .wordmark-caption { display: none; }
+nav { margin-left: auto; gap: clamp(16px, 2.6vw, 36px); font-size: .875rem; font-weight: 550; }
 nav a { padding-block: .7rem; color: var(--muted); }
 nav a:hover { color: var(--green); text-decoration: underline; text-underline-offset: .35rem; }
+.locale-picker { position: relative; flex: none; color: var(--green-dark); }
+.locale-picker svg { position: absolute; top: 50%; left: .65rem; transform: translateY(-50%); width: 1rem; height: 1rem; pointer-events: none; }
+.locale-picker::after { content: ""; position: absolute; right: .75rem; top: 44%; width: .34rem; height: .34rem; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); pointer-events: none; }
+.locale-picker select { appearance: none; min-height: 36px; padding: .35rem 1.7rem .35rem 2rem; border: 1px solid var(--line); border-radius: 7px; color: inherit; background: transparent; font-size: .875rem; cursor: pointer; }
+.locale-picker select:hover { background: var(--mint); }
 main { padding-bottom: 52px; }
 .hero { display: flex; justify-content: space-between; align-items: center; gap: 22px; padding-block: 38px 32px; border-bottom: 1px solid var(--line); margin-bottom: 31px; }
 h1 { margin: 0; font: 500 clamp(2.75rem, 5.2vw, 4.8rem)/1.07 "Baskervville", "Times New Roman", serif; letter-spacing: -.057em; }
@@ -97,7 +103,8 @@ textarea:focus-visible { outline: 1px solid #719b86; outline-offset: 2px; }
 .suggestion-choices button { padding: 4px 10px; border: 1px solid #9cb5a4; border-radius: 6px; background: white; color: var(--green-dark); font: inherit; }
 .suggestion-choices button:hover { border-color: var(--green); }
 .engine-bar { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px 20px; margin-bottom: 22px; padding: 14px 18px; border: 1px solid var(--line); border-radius: 11px; background: #fff; }
-.engine-select-group { display: flex; align-items: center; gap: 10px; font-size: .875rem; font-weight: 600; }
+.engine-select-group { display: flex; flex-wrap: wrap; align-items: center; min-width: 0; gap: 10px; font-size: .875rem; font-weight: 600; }
+.engine-select-group select { max-width: 100%; }
 .engine-select-group select { padding: 7px 32px 7px 12px; min-height: 36px; appearance: none; border: 1px solid #bdcbbf; border-radius: 6px; background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='m1 1 5 5 5-5' stroke='%233c5b4d' stroke-width='1.5' fill='none'/%3E%3C/svg%3E") right 12px center / 12px 8px no-repeat; color: var(--ink); font-size: .875rem; }
 .glossary-panel { flex: 1 1 280px; font-size: .875rem; color: var(--muted); }
 .glossary-panel summary { cursor: pointer; font-weight: 600; color: var(--green-dark); padding: 7px 0; }
@@ -116,7 +123,9 @@ textarea:focus-visible { outline: 1px solid #719b86; outline-offset: 2px; }
 .drop-copy strong { font-size: 1rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .drop-copy span { color: var(--muted); font-size: .8125rem; line-height: 1.5; }
 .doc-actions label { display: block; margin-bottom: 8px; font-size: .875rem; font-weight: 600; }
-.doc-controls { gap: .6rem; }
+.doc-controls { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: .6rem; }
+.doc-controls button { grid-column: 1 / -1; justify-self: end; }
+.doc-controls select { width: 100%; }
 .doc-controls select { flex: 1; min-width: 0; padding: 9px 32px 9px 12px; min-height: 40px; appearance: none; border: 1px solid #bdcbbf; border-radius: 6px; background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='m1 1 5 5 5-5' stroke='%233c5b4d' stroke-width='1.5' fill='none'/%3E%3C/svg%3E") right 12px center / 12px 8px no-repeat; color: var(--ink); font-size: .875rem; }
 .export { min-height: 40px; white-space: nowrap; }
 .export:disabled { background: #edf1eb; border-color: #dce5da; color: #617267; }
@@ -125,12 +134,13 @@ textarea:focus-visible { outline: 1px solid #719b86; outline-offset: 2px; }
 @keyframes processing { from { transform: translateX(-100%); } to { transform: translateX(335%); } }
 @media (max-width: 800px) {
   .document-card { grid-template-columns: 1fr 1fr; gap: 16px; padding: 16px; }
-  .doc-controls { flex-wrap: wrap; }
-  .doc-controls select { flex: 1 0 100%; }
+  .doc-controls { grid-template-columns: minmax(0, 1fr); }
   .doc-controls button { width: 100%; }
 }
 @media (max-width: 630px) {
-  .masthead-inner { min-height: 56px; }
+  .masthead-inner { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 8px; padding-top: 10px; }
+  .masthead-inner nav { grid-column: 1 / -1; grid-row: 2; margin-left: 0; }
+  .locale-picker { grid-column: 2; grid-row: 1; }
   .wordmark [lang] { display: none; }
   .hero { padding-block: 30px 24px; margin-bottom: 23px; gap: 8px; }
   h1 { font-size: clamp(2.35rem, 7vw, 2.8rem); }
@@ -145,9 +155,6 @@ textarea:focus-visible { outline: 1px solid #719b86; outline-offset: 2px; }
   .swap { top: 50%; left: 50%; translate: -50% -50%; rotate: 90deg; }
   .pane-footer { min-height: 38px; }
   .document-card { grid-template-columns: 1fr; }
-  .doc-controls { flex-wrap: nowrap; }
-  .doc-controls select { flex: 1; }
-  .doc-controls button { width: auto; }
   .dropzone { min-height: 90px; padding: 14px; }
   #document-workspace { margin-top: 25px; }
 }

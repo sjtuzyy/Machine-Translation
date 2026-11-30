@@ -161,14 +161,28 @@ def _merge_cross_page_paragraphs(pages: list[list[PdfBlock]]) -> list[list[PdfBl
     return pages
 
 
+class DocumentError(ValueError):
+    """A document processing error with a localized explanation for the user."""
+
+    def __init__(self, chinese: str, english: str):
+        super().__init__(chinese)
+        self.english = english
+
+
 def _translate(texts: list[str], callback: Translate) -> list[str]:
     if not texts:
-        raise ValueError("文档中没有可翻译的文字。")
+        raise DocumentError("文档中没有可翻译的文字。", "The document contains no text to translate.")
     if sum(map(len, texts)) > MAX_CHARS:
-        raise ValueError("文档文字超过 50 万字符，请拆分后上传。")
+        raise DocumentError(
+            "文档文字超过 50 万字符，请拆分后上传。",
+            "The document exceeds 500,000 characters. Split it into smaller files and try again.",
+        )
     output = callback(texts)
     if len(output) != len(texts) or any(not isinstance(t, str) or not t.strip() for t in output):
-        raise ValueError("部分段落未生成译文，无法导出完整文档。")
+        raise DocumentError(
+            "部分段落未生成译文，无法导出完整文档。",
+            "Some paragraphs could not be translated, so the document could not be exported.",
+        )
     return output
 
 
@@ -177,10 +191,13 @@ def _word_text_groups(root):
     namespace = etree.QName(root).namespace
     if namespace not in ("http://schemas.openxmlformats.org/wordprocessingml/2006/main",
                          "http://purl.oclc.org/ooxml/wordprocessingml/main"):
-        raise ValueError("DOCX 中的 Word XML 部件无效。")
+        raise DocumentError("DOCX 中的 Word XML 部件无效。", "The DOCX contains invalid Word XML.")
     w = "{" + namespace + "}"
     if next(root.iter(w + "altChunk"), None) is not None:
-        raise ValueError("文档包含嵌入的外部正文。请使用 Word 打开并另存为普通 DOCX 后重试。")
+        raise DocumentError(
+            "文档包含嵌入的外部正文。请使用 Word 打开并另存为普通 DOCX 后重试。",
+            "The document contains embedded external text. Open it in Word and save it as a standard DOCX file.",
+        )
     text_tag = w + "t"
     boundaries = {w + t for t in ("tab", "br", "cr", "sym", "drawing", "object", "fldChar",
                                     "fldSimple", "instrText", "hyperlink", "footnoteReference",
@@ -236,17 +253,23 @@ def _docx(data: bytes, callback: Translate) -> bytes:
     try:
         archive = ZipFile(BytesIO(data))
     except BadZipFile as exc:
-        raise ValueError("无效的 DOCX 文件，请使用 Word 重新另存为 .docx。") from exc
+        raise DocumentError(
+            "无效的 DOCX 文件，请使用 Word 重新另存为 .docx。",
+            "Invalid DOCX file. Open the original in Word and save it as a .docx file.",
+        ) from exc
     with archive:
         parts = archive.infolist()
         names = archive.namelist()
         if (len(parts) > 4096 or sum(p.file_size for p in parts) > MAX_EXPANDED
                 or len(set(names)) != len(names)):
-            raise ValueError("DOCX 解压体积、文件数量或结构超出支持范围。")
+            raise DocumentError(
+                "DOCX 解压体积、文件数量或结构超出支持范围。",
+                "The DOCX is too large when unpacked, contains too many files, or has an unsupported structure.",
+            )
         if "word/document.xml" not in names or "[Content_Types].xml" not in names:
-            raise ValueError("文件不是支持的 Word DOCX 文档。")
+            raise DocumentError("文件不是支持的 Word DOCX 文档。", "This file is not a supported Word DOCX document.")
         if any(p.flag_bits & 1 for p in parts):
-            raise ValueError("请先解除 DOCX 文件的密码保护。")
+            raise DocumentError("请先解除 DOCX 文件的密码保护。", "Remove password protection from the DOCX file and try again.")
         roots = {}
         records = []
         texts = []
@@ -257,7 +280,7 @@ def _docx(data: bytes, callback: Translate) -> bytes:
             root = etree.fromstring(archive.read(name), parser=etree.XMLParser(
                 resolve_entities=False, load_dtd=False, no_network=True))
             if root.getroottree().docinfo.doctype:
-                raise ValueError("不支持含有 DTD 的 Word 文档。")
+                raise DocumentError("不支持含有 DTD 的 Word 文档。", "Word documents containing a DTD are not supported.")
             roots[name] = root
             word_groups = _word_text_groups(root) if story else ()
             for nodes in chain(word_groups, _graphic_text_groups(root)):
@@ -290,7 +313,10 @@ def _old_word(data: bytes, callback: Translate) -> bytes:
     try:
         contents = extract_text(data).text
     except LegacyDocError as exc:
-        raise ValueError("无法读取此 DOC。请用 Word 打开文件、移除密码并另存为 DOCX。") from exc
+        raise DocumentError(
+            "无法读取此 DOC。请用 Word 打开文件、移除密码并另存为 DOCX。",
+            "Unable to read this DOC file. Open it in Word, remove any password and save it as DOCX.",
+        ) from exc
     paragraphs = [p.strip() for p in contents.splitlines() if p.strip()]
     doc = Document()
     for translated in _translate(paragraphs, callback):
@@ -306,7 +332,10 @@ def _ocr(page, clip=None):
     try:
         return read_image_text(page, clip=clip).strip()
     except Exception as exc:
-        raise ValueError(f"PDF 第 {page.number + 1} 页文字识别失败：{exc}") from exc
+        raise DocumentError(
+            f"PDF 第 {page.number + 1} 页文字识别失败：{exc}",
+            f"Text recognition failed on PDF page {page.number + 1}.",
+        ) from exc
 
 
 def _image_blocks(page, native):
@@ -325,7 +354,10 @@ def _image_blocks(page, native):
             continue
         recognized = _ocr(page, clip)
         if not recognized and clip.get_area() >= 0.65 * page.rect.get_area() and not matching:
-            raise ValueError(f"PDF 第 {page.number + 1} 页的大幅图像无法识别，请上传清晰扫描件。")
+            raise DocumentError(
+                f"PDF 第 {page.number + 1} 页的大幅图像无法识别，请上传清晰扫描件。",
+                f"The image on PDF page {page.number + 1} could not be read. Upload a clearer scan.",
+            )
         # Image-backed PDFs may also contain an OCR layer. Avoid copying it twice.
         visible = "".join("".join(b[4].split()) for b in matching)
         lines = [t for t in recognized.splitlines() if t.strip() and "".join(t.split()) not in visible]
@@ -431,12 +463,15 @@ def _inside_any_table(bbox: tuple[float, float, float, float], table_rects: list
 
 def _extract_pages(data, *, academic_mode: bool = False) -> list[list[PdfBlock]]:
     if b"%PDF-" not in data[:1024]:
-        raise ValueError("文件内容不是有效的 PDF。")
+        raise DocumentError("文件内容不是有效的 PDF。", "This file is not a valid PDF.")
     with pymupdf.open(stream=data, filetype="pdf") as document:
         if document.needs_pass:
-            raise ValueError("请先解除 PDF 文件的密码保护。")
+            raise DocumentError("请先解除 PDF 文件的密码保护。", "Remove password protection from the PDF and try again.")
         if document.page_count > MAX_PAGES:
-            raise ValueError(f"PDF 超过 {MAX_PAGES} 页，请拆分后上传。")
+            raise DocumentError(
+                f"PDF 超过 {MAX_PAGES} 页，请拆分后上传。",
+                f"The PDF exceeds {MAX_PAGES} pages. Split it into smaller files and try again.",
+            )
         raw_pages: list[tuple[float, list[tuple], list[pymupdf.Rect]]] = []
         unreadable = []
         all_body_sizes: list[float] = []
@@ -478,7 +513,10 @@ def _extract_pages(data, *, academic_mode: bool = False) -> list[list[PdfBlock]]
                 raw_pages.append((page_height, [], []))
 
         if unreadable:
-            raise ValueError(f"PDF 第 {', '.join(unreadable)} 页无法识别文字，请上传清晰扫描件。")
+            raise DocumentError(
+                f"PDF 第 {', '.join(unreadable)} 页无法识别文字，请上传清晰扫描件。",
+                f"Text recognition failed. Upload a clearer scan of the affected PDF pages ({', '.join(unreadable)}).",
+            )
 
         body_size = median(all_body_sizes) if all_body_sizes else 10.0
         repeated_margins = {k for k, count in margin_counter.items() if count >= 2}
@@ -561,7 +599,10 @@ def _extract_pages(data, *, academic_mode: bool = False) -> list[list[PdfBlock]]
 
             characters += sum(len(b.text) for b in page_blocks)
             if characters > MAX_CHARS:
-                raise ValueError("文档文字超过 50 万字符，请拆分后上传。")
+                raise DocumentError(
+                    "文档文字超过 50 万字符，请拆分后上传。",
+                    "The document exceeds 500,000 characters. Split it into smaller files and try again.",
+                )
             pages.append(page_blocks)
 
         if academic_mode:
@@ -661,10 +702,13 @@ def _pdf_side_by_side(data: bytes, pages: list[list[PdfBlock]], translated_iter)
 def _pdf(data: bytes, callback: Translate, *, academic_mode: bool = False,
          output_mode: str = "translated") -> bytes:
     if output_mode not in ("translated", "bilingual", "side_by_side"):
-        raise ValueError("不支持的 PDF 输出格式，请选择 translated、bilingual 或 side_by_side。")
+        raise DocumentError(
+            "不支持的 PDF 输出格式，请选择 translated、bilingual 或 side_by_side。",
+            "Choose translated, bilingual or side_by_side for PDF output.",
+        )
     pages = _extract_pages(data, academic_mode=academic_mode)
     if not any(pages):
-        raise ValueError("文档中没有可翻译的文字。")
+        raise DocumentError("文档中没有可翻译的文字。", "The document contains no text to translate.")
     to_translate = [block.text for page in pages for block in page if block.translate]
     translated_iter = iter(_translate(to_translate, callback)) if to_translate else iter(())
 
@@ -736,17 +780,20 @@ def translate_document(data: bytes, extension: str, translate_blocks: Translate,
                        academic_mode: bool = False, output_mode: str = "translated") -> tuple[bytes, str]:
     """Translate all collected blocks once and return the complete output and its suffix."""
     if not data or len(data) > MAX_BYTES:
-        raise ValueError("请上传非空且不超过 20 MiB 的文档。")
+        raise DocumentError("请上传非空且不超过 20 MiB 的文档。", "Choose a nonempty document of up to 20 MiB.")
     if extension == ".pdf":
         try:
             return _pdf(data, translate_blocks, academic_mode=academic_mode, output_mode=output_mode), ".pdf"
         except (pymupdf.FileDataError, pymupdf.mupdf.FzErrorBase) as exc:
-            raise ValueError("PDF 损坏，无法读取。") from exc
+            raise DocumentError("PDF 损坏，无法读取。", "The PDF is damaged and could not be read.") from exc
     if extension == ".docx":
         try:
             return _docx(data, translate_blocks), ".docx"
         except (BadZipFile, etree.XMLSyntaxError, zlib.error, NotImplementedError, EOFError) as exc:
-            raise ValueError("DOCX 包含损坏的文件，无法读取。") from exc
+            raise DocumentError(
+                "DOCX 包含损坏的文件，无法读取。",
+                "The DOCX contains damaged files and could not be read.",
+            ) from exc
     if extension == ".doc":
         return _old_word(data, translate_blocks), ".docx"
-    raise ValueError("请选择 PDF、DOCX 或 Word 97–2003 DOC 文件。")
+    raise DocumentError("请选择 PDF、DOCX 或 Word 97–2003 DOC 文件。", "Choose a PDF, DOCX or Word 97–2003 DOC file.")

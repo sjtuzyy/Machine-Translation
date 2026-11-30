@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f8f9f5">
-  <title>Machine Translation(Only EN and CN）</title>
+  <title data-en="Machine Translation (Only EN and CN)">Machine Translation(Only EN and CN）</title>
   <link rel="stylesheet" href="/assets/style.css">
   <script src="/assets/app.js" defer></script>
 </head>
@@ -19,59 +19,67 @@
     <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 15V4m-4 4 4-4 4 4M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></symbol>
     <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m-4-4 4 4 4-4M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></symbol>
     <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 5 5L20 7"/></symbol>
+    <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></symbol>
   </svg>
   <header class="masthead">
     <div class="wrap masthead-inner">
-      <a class="wordmark" href="#top"><span class="brand-icon"><svg><use href="#i-logo"/></svg></span>译室<span lang="en">Translation Studio</span></a>
-      <nav aria-label="页面导航"><a href="#text-workspace">文本翻译</a><a href="#document-workspace">文档翻译</a></nav>
+      <a class="wordmark" href="#top"><span class="brand-icon"><svg><use href="#i-logo"/></svg></span><span data-en="Translation Studio">译室</span><span class="wordmark-caption" lang="en">Translation Studio</span></a>
+      <nav aria-label="页面导航" data-en-aria-label="Page navigation"><a href="#text-workspace" data-en="Text translation">文本翻译</a><a href="#document-workspace" data-en="Document translation">文档翻译</a></nav>
+      <div class="locale-picker">
+        <svg aria-hidden="true"><use href="#i-globe"/></svg>
+        <select id="ui-language" aria-label="界面语言" data-en-aria-label="Interface language">
+          <option value="zh" lang="zh-CN">中文</option>
+          <option value="en" lang="en">English</option>
+        </select>
+      </div>
     </div>
   </header>
   <main class="wrap">
     <div class="hero">
-      <h1 lang="en">Machine Translation<span>(Only EN and CN）</span></h1>
+      <h1 lang="en">Machine Translation<span data-en="(Only EN and CN)">(Only EN and CN）</span></h1>
       <div class="specimen" aria-hidden="true"><span>文</span><i>A</i></div>
     </div>
-    <div class="engine-bar" aria-label="翻译引擎与术语设置">
+    <div class="engine-bar" role="group" aria-label="翻译引擎与术语设置" data-en-aria-label="Translation model and glossary settings">
       <div class="engine-select-group">
-        <label for="model-engine">翻译模型</label>
+        <label for="model-engine" data-en="Translation model">翻译模型</label>
         <select id="model-engine">
-          <option value="transformer">自训 Transformer（混合语料）</option>
-          <option value="opus-mt">预训练 OPUS-MT（推荐论文）</option>
+          <option value="transformer" data-en="Transformer (mixed corpus)">自训 Transformer（混合语料）</option>
+          <option value="opus-mt" data-en="Pretrained OPUS-MT (for papers)">预训练 OPUS-MT（推荐论文）</option>
         </select>
       </div>
       <details class="glossary-panel">
-        <summary>专业术语表（可选）</summary>
+        <summary data-en="Technical glossary (optional)">专业术语表（可选）</summary>
         <div class="glossary-body">
-          <label class="auto-control"><input id="use-builtin-glossary" type="checkbox" role="switch" checked><span class="switch" aria-hidden="true"></span>启用内置学术/AI 术语参考</label>
-          <textarea id="custom-glossary" rows="3" placeholder="自定义术语表（每行一条，支持 =、-> 或制表符），例如：&#10;ablation study = 消融实验&#10;self-attention = 自注意力&#10;Transformer = Transformer" spellcheck="false"></textarea>
+          <label class="auto-control"><input id="use-builtin-glossary" type="checkbox" role="switch" checked><span class="switch" aria-hidden="true"></span><span data-en="Use the built-in academic and AI glossary">启用内置学术/AI 术语参考</span></label>
+          <textarea id="custom-glossary" rows="3" aria-label="自定义术语表" data-en-aria-label="Custom glossary" data-en-placeholder="One term per line. Separate the term and translation with =, -> or a tab.&#10;ablation study = 消融实验&#10;self-attention = 自注意力&#10;Transformer = Transformer" placeholder="自定义术语表（每行一条，支持 =、-> 或制表符），例如：&#10;ablation study = 消融实验&#10;self-attention = 自注意力&#10;Transformer = Transformer" spellcheck="false"></textarea>
         </div>
       </details>
     </div>
     <section id="text-workspace" aria-labelledby="text-heading">
       <div class="section-head">
-        <h2 id="text-heading"><svg><use href="#i-text"/></svg>文本翻译</h2>
+        <h2 id="text-heading"><svg><use href="#i-text"/></svg><span data-en="Text translation">文本翻译</span></h2>
         <div class="section-options">
-          <label class="auto-control"><input id="text-academic" type="checkbox" role="switch" checked><span class="switch" aria-hidden="true"></span>保护公式与引用</label>
-          <label class="auto-control" hidden><input id="text-spelling" type="checkbox" role="switch" checked><span class="switch" aria-hidden="true"></span>英文拼写纠正</label>
-          <label class="auto-control"><input id="auto" type="checkbox" role="switch" checked><span class="switch" aria-hidden="true"></span>自动翻译</label>
+          <label class="auto-control"><input id="text-academic" type="checkbox" role="switch" checked><span class="switch" aria-hidden="true"></span><span data-en="Preserve formulas and citations">保护公式与引用</span></label>
+          <label class="auto-control" hidden><input id="text-spelling" type="checkbox" role="switch" checked><span class="switch" aria-hidden="true"></span><span data-en="Correct English spelling">英文拼写纠正</span></label>
+          <label class="auto-control"><input id="auto" type="checkbox" role="switch" checked><span class="switch" aria-hidden="true"></span><span data-en="Auto-translate">自动翻译</span></label>
         </div>
       </div>
       <div class="editor">
         <div class="pane source-pane">
-          <div class="language"><span class="language-code" id="source-code">ZH</span><span id="source-lang">中文</span><span class="role">原文</span></div>
-          <textarea id="source" rows="5" aria-label="输入原文" lang="zh" placeholder="在这里输入中文…" spellcheck="false"></textarea>
+          <div class="language"><span class="language-code" id="source-code">ZH</span><span id="source-lang">中文</span><span class="role" data-en="Source">原文</span></div>
+          <textarea id="source" rows="5" aria-label="输入原文" data-en-aria-label="Source text" lang="zh" placeholder="在这里输入中文…" spellcheck="false"></textarea>
           <div class="pane-footer">
             <span class="count" id="source-count">0 字符</span>
             <div class="actions">
-              <button class="icon-btn clear" id="clear" title="清空原文" aria-label="清空原文" disabled><svg><use href="#i-clear"/></svg></button>
-              <button class="primary" id="translate" title="翻译（Ctrl 或 ⌘ + Enter）" disabled><svg><use href="#i-logo"/></svg><span>翻译</span></button>
+              <button class="icon-btn clear" id="clear" title="清空原文" data-en-title="Clear source text" aria-label="清空原文" data-en-aria-label="Clear source text" disabled><svg><use href="#i-clear"/></svg></button>
+              <button class="primary" id="translate" title="翻译（Ctrl 或 ⌘ + Enter）" data-en-title="Translate (Ctrl or ⌘ + Enter)" disabled><svg><use href="#i-logo"/></svg><span>翻译</span></button>
             </div>
           </div>
         </div>
-        <button class="swap" id="swap" aria-label="交换源语言和目标语言" title="交换语言"><svg><use href="#i-swap"/></svg></button>
+        <button class="swap" id="swap" aria-label="交换源语言和目标语言" data-en-aria-label="Swap source and target languages" title="交换语言" data-en-title="Swap languages"><svg><use href="#i-swap"/></svg></button>
         <div class="pane target-pane">
-          <div class="language"><span class="language-code" id="target-code">EN</span><span id="target-lang">英语</span><span class="role">译文</span></div>
-          <textarea id="target" rows="5" lang="en" aria-label="译文" aria-describedby="word-warnings" placeholder="译文将显示在这里…" readonly></textarea>
+          <div class="language"><span class="language-code" id="target-code">EN</span><span id="target-lang">英语</span><span class="role" data-en="Translation">译文</span></div>
+          <textarea id="target" rows="5" lang="en" aria-label="译文" data-en-aria-label="Translated text" aria-describedby="word-warnings" placeholder="译文将显示在这里…" data-en-placeholder="Your translation will appear here…" readonly></textarea>
           <div class="pane-footer"><span class="count" id="target-count">0 字符</span><button class="copy" id="copy" disabled><svg><use id="copy-icon" href="#i-copy"/></svg><span id="copy-label">复制译文</span></button></div>
         </div>
       </div>
@@ -85,31 +93,31 @@
     </section>
     <section id="document-workspace" aria-labelledby="doc-heading">
       <div class="section-head">
-        <h2 id="doc-heading"><svg><use href="#i-doc"/></svg>文档翻译</h2>
+        <h2 id="doc-heading"><svg><use href="#i-doc"/></svg><span data-en="Document translation">文档翻译</span></h2>
         <div class="section-options">
-          <label class="auto-control"><input id="doc-academic" type="checkbox" role="switch" checked><span class="switch" aria-hidden="true"></span>学术论文模式</label>
-          <label class="auto-control" hidden><input id="doc-spelling" type="checkbox" role="switch" checked><span class="switch" aria-hidden="true"></span>英文拼写纠正</label>
+          <label class="auto-control"><input id="doc-academic" type="checkbox" role="switch" checked><span class="switch" aria-hidden="true"></span><span data-en="Academic paper mode">学术论文模式</span></label>
+          <label class="auto-control" hidden><input id="doc-spelling" type="checkbox" role="switch" checked><span class="switch" aria-hidden="true"></span><span data-en="Correct English spelling">英文拼写纠正</span></label>
         </div>
       </div>
       <div class="document-card">
         <button type="button" id="dropzone" class="dropzone" aria-describedby="file-hint">
           <span class="upload-icon"><svg><use href="#i-upload"/></svg></span>
-          <span class="drop-copy"><strong id="file-name">点击选择或拖入文档</strong><span id="file-hint">PDF、DOCX、DOC · 最大 20 MB</span></span>
+          <span class="drop-copy"><strong id="file-name">点击选择或拖入文档</strong><span id="file-hint">PDF、DOCX、DOC · 最大 20 MiB</span></span>
         </button>
         <input id="file" type="file" accept=".pdf,.docx,.doc" hidden>
         <div class="doc-actions">
-          <label for="doc-direction">文档翻译方向与格式</label>
+          <label for="doc-direction" data-en="Document translation direction and format">文档翻译方向与格式</label>
           <div class="doc-controls">
-            <select id="doc-direction"><option value="en-zh">英语 → 中文</option><option value="zh-en">中文 → 英语</option></select>
-            <select id="doc-output-mode" aria-label="PDF 输出格式">
-              <option value="side_by_side">左右对照（保留原页图表）</option>
-              <option value="bilingual">逐段双语对照</option>
-              <option value="translated">仅输出译文</option>
+            <select id="doc-direction"><option value="en-zh" data-en="English → Chinese">英语 → 中文</option><option value="zh-en" data-en="Chinese → English">中文 → 英语</option></select>
+            <select id="doc-output-mode" aria-label="PDF 输出格式" data-en-aria-label="PDF output format">
+              <option value="side_by_side" data-en="Side by side (keep original figures)">左右对照（保留原页图表）</option>
+              <option value="bilingual" data-en="Bilingual paragraphs">逐段双语对照</option>
+              <option value="translated" data-en="Translation only">仅输出译文</option>
             </select>
             <button class="export" id="export" disabled><svg><use href="#i-download"/></svg><span>翻译并下载</span></button>
           </div>
         </div>
-        <div class="progress" id="doc-progress" role="progressbar" aria-label="正在翻译文档" hidden></div>
+        <div class="progress" id="doc-progress" role="progressbar" aria-label="正在翻译文档" data-en-aria-label="Translating document" hidden></div>
       </div>
       <p id="doc-status" class="status" role="status" aria-live="polite"></p>
       <div id="doc-matched-terms" class="matched-terms" aria-live="polite"></div>

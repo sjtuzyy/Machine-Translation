@@ -48,12 +48,16 @@ def _sentences(line: str) -> Iterator[str]:
         yield line[start:]
 
 
+class SourceTokenBudgetError(ValueError):
+    """The input budget cannot accommodate a single source character."""
+
+
 def _fit_sentence(text: str, fits: Callable[[str], bool]) -> Iterator[str]:
     if fits(text):
         yield text
         return
     if len(text) <= 1:
-        raise ValueError("The source token budget is too small for a single character.")
+        raise SourceTokenBudgetError("The model's input limit is too small to encode a character in this text.")
     # Choose a boundary near the midpoint to keep recursion shallow even for
     # unpunctuated English words, Chinese paragraphs and byte-fallback pieces.
     middle = len(text) // 2
